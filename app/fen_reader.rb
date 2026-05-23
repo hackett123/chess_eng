@@ -46,14 +46,14 @@ module FenReader
     white_to_move = parts[1] == 'w'
     legal_castles = parts[2]
     en_passent_target = parts[3] # Don't care about this yet
-    halfmove_clock = parts[4] # Don't care about this yet
+    halfmove_clock = parts[4]&.to_i
     fullmove_count = parts[5] # Don't care about this yet
-    self.create_board(piece_locations:, board_string:, white_to_move:, legal_castles:)
+    self.create_board(piece_locations:, board_string:, white_to_move:, legal_castles:, halfmove_clock:)
   end
 
   private
-  def self.create_board(piece_locations: nil, board_string: nil, white_to_move: nil, legal_castles: nil)
-    Board.new(piece_locations:, board_string:, white_to_move:, legal_castles:)
+  def self.create_board(piece_locations: nil, board_string: nil, white_to_move: nil, legal_castles: nil, halfmove_clock: nil)
+    Board.new(piece_locations:, board_string:, white_to_move:, legal_castles:, halfmove_clock:)
   end
 
 end

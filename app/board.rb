@@ -7,10 +7,14 @@ require 'set'
 
 class Board
 # Public API:
-# make_move(move) - takes in algebraic notation
-# show - outputs a string visual of the board
+# make_move(algebraic:) - takes in algebraic notation; raises on illegal move
+# game_status           - returns :ongoing, :checkmate, :stalemate,
+#                         :draw_50_move, :draw_repetition, or :draw_insufficient
+# to_pgn                - returns move list in PGN format
+# show                  - returns (and optionally prints) a visual of the board
 
-  attr_reader :piece_locations, :board_string, :moves, :white_to_move, :legal_castles, :en_passant_square
+  attr_reader :piece_locations, :board_string, :moves, :white_to_move,
+              :legal_castles, :en_passant_square, :halfmove_clock
 
   PIECE_TYPE_TO_SYMBOLS = {
    K: '♔️',
@@ -27,7 +31,7 @@ class Board
    r: '♜'
   }
 
-  def initialize(piece_locations: nil, board_string: nil, white_to_move: nil, legal_castles: nil, en_passant_square: nil)
+  def initialize(piece_locations: nil, board_string: nil, white_to_move: nil, legal_castles: nil, en_passant_square: nil, halfmove_clock: nil)
     @piece_locations = piece_locations || {
       p: ['a2', 'b2', 'c2', 'd2', 'e2', 'f2', 'g2', 'h2'].to_set,
       r: ['a1', 'h1'].to_set,
@@ -47,19 +51,24 @@ class Board
     @white_to_move = white_to_move.nil? ? true : white_to_move
     @legal_castles = legal_castles || 'kqKQ'
     @en_passant_square = en_passant_square
+    @halfmove_clock = halfmove_clock || 0
+    @position_history = [position_key]
   end
 
+  # Returns :ongoing, :checkmate, :stalemate, :draw_50_move,
+  #         :draw_repetition, or :draw_insufficient
   def game_status
+    return :draw_50_move      if @halfmove_clock >= 100
+    return :draw_repetition   if @position_history.count(position_key) >= 3
+    return :draw_insufficient if insufficient_material?
+
     all_moves = white_to_move ?
-      Moves::MoveGenerator.generate_white_legal_moves(piece_locations:) :
-      Moves::MoveGenerator.generate_black_legal_moves(piece_locations:)
-    return :ongoing if all_moves&.any? { |_, moves| moves.any? }
+      Moves::MoveGenerator.generate_white_legal_moves(piece_locations:, en_passant_square:) :
+      Moves::MoveGenerator.generate_black_legal_moves(piece_locations:, en_passant_square:)
+    return :ongoing if all_moves&.any? { |_, legal| legal.any? }
 
     king_sq = BoardFacts.piece_type_locations(piece_locations:, white: white_to_move, piece_type: :k).first
-    opponent_attacks = white_to_move ?
-      Moves::MoveGenerator.generate_black_legal_moves(piece_locations:, filter_out_moves_that_put_us_in_check: false) :
-      Moves::MoveGenerator.generate_white_legal_moves(piece_locations:, filter_out_moves_that_put_us_in_check: false)
-    in_check = opponent_attacks&.any? { |_, moves| moves.any? { |m| m.include?("x#{king_sq}") } }
+    in_check = BoardFacts.square_attacked_by?(square: king_sq, piece_locations:, by_white: !white_to_move)
     in_check ? :checkmate : :stalemate
   end
 
@@ -67,6 +76,13 @@ class Board
     print_move(algebraic:) if print
     _make_move(move: Moves::Move.from_algebraic(algebraic:, piece_locations:, white_to_move:, legal_castles:, en_passant_square:))
     show(print:)
+  end
+
+  # Returns the full move list in PGN move-text format, e.g. "1. e4 e5 2. Nf3 Nc6"
+  def to_pgn
+    moves.each_slice(2).each_with_index.map do |pair, i|
+      "#{i + 1}. #{pair.join(' ')}"
+    end.join(' ')
   end
 
   def print_move(algebraic:)
@@ -81,7 +97,7 @@ class Board
     # Will use a basic cli output for now.
     ranks, rank = [], ""
     board_string.each_char.with_index do |c, i|
-      next_rank = ((i % 8 == 0) and (i > 0)) 
+      next_rank = ((i % 8 == 0) and (i > 0))
       if next_rank
         ranks.append(rank.strip)
         rank = ""
@@ -106,14 +122,33 @@ class Board
   end
 
 private
+
   # At this point we assume the move is legal.
   def _make_move(move:)
-    @moves << move.algebraic
     @board_string = BoardManipulation.update_board_string(board_string:, move:, en_passant_square:)
     @piece_locations = BoardManipulation.update_piece_locations(piece_locations:, move:, en_passant_square:)
     @legal_castles = update_castling_rights(move:)
     @en_passant_square = compute_en_passant_square(move:)
+    @halfmove_clock = reset_halfmove_clock?(move:) ? 0 : @halfmove_clock + 1
     @white_to_move = !white_to_move
+    @moves << move.algebraic + check_annotation
+    @position_history << position_key
+  end
+
+  # Appends '+' if opponent is in check, '#' if checkmated, '' otherwise.
+  def check_annotation
+    king_sq = BoardFacts.piece_type_locations(piece_locations:, white: white_to_move, piece_type: :k).first
+    return '' unless king_sq
+    return '' unless BoardFacts.square_attacked_by?(square: king_sq, piece_locations:, by_white: !white_to_move)
+
+    all_moves = white_to_move ?
+      Moves::MoveGenerator.generate_white_legal_moves(piece_locations:, en_passant_square:) :
+      Moves::MoveGenerator.generate_black_legal_moves(piece_locations:, en_passant_square:)
+    all_moves&.any? { |_, legal| legal.any? } ? '+' : '#'
+  end
+
+  def reset_halfmove_clock?(move:)
+    move.piece.downcase == :p || move.algebraic.include?('x')
   end
 
   def compute_en_passant_square(move:)
@@ -121,7 +156,6 @@ private
     from_rank = Converters.to_rank(algebraic: move.from_loc)
     to_rank = Converters.to_rank(algebraic: move.to_loc)
     return nil unless (to_rank - from_rank).abs == 2
-    # en passant target is the square behind the double-pushed pawn
     ep_rank = (from_rank + to_rank) / 2
     "#{move.from_loc[0]}#{ep_rank}"
   end
@@ -137,5 +171,25 @@ private
     when 'a8' then rights.delete!('Q')
     end
     rights
+  end
+
+  # A unique key for the current position, used for threefold-repetition detection.
+  def position_key
+    [board_string, white_to_move, legal_castles, en_passant_square]
+  end
+
+  # True when neither side has enough material to deliver checkmate.
+  INSUFFICIENT_SETS = [
+    [Set[:k],    Set[:K]   ],  # K vs K
+    [Set[:k,:n], Set[:K]   ],  # K+N vs K
+    [Set[:k,:b], Set[:K]   ],  # K+B vs K
+    [Set[:k],    Set[:K,:N]],  # K vs K+N
+    [Set[:k],    Set[:K,:B]],  # K vs K+B
+  ].freeze
+
+  def insufficient_material?
+    white_types = piece_locations.select { |k, v| k.downcase == k && !v.empty? }.keys.to_set
+    black_types = piece_locations.select { |k, v| k.upcase == k && !v.empty? }.keys.to_set
+    INSUFFICIENT_SETS.any? { |w, b| white_types == w && black_types == b }
   end
 end

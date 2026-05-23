@@ -31,6 +31,14 @@ describe 'Integration: Full Games' do
     it 'white king is still on e1' do
       expect(board.piece_locations[:k]).to include('e1')
     end
+
+    it 'last move is annotated with #' do
+      expect(board.moves.last).to end_with('#')
+    end
+
+    it 'PGN ends with checkmate move' do
+      expect(board.to_pgn).to eq('1. f3 e5 2. g4 Qh4#')
+    end
   end
 
   # ────────────────────────────────────────────────────────────
@@ -55,8 +63,16 @@ describe 'Integration: Full Games' do
     end
 
     it 'black has no legal moves' do
-      legal = Moves::MoveGenerator.generate_black_legal_moves(piece_locations: board.piece_locations)
+      legal = Moves::MoveGenerator.generate_black_legal_moves(piece_locations: board.piece_locations, en_passant_square: board.en_passant_square)
       expect(legal.values.flatten).to be_empty
+    end
+
+    it 'last move is annotated with #' do
+      expect(board.moves.last).to end_with('#')
+    end
+
+    it 'Qh5 is not annotated with + (queen cannot reach e8 past f7 pawn)' do
+      expect(board.moves[4]).to eq('Qh5')
     end
   end
 
@@ -322,8 +338,139 @@ describe 'Integration: Full Games' do
     end
 
     it 'black has no legal moves' do
-      legal = Moves::MoveGenerator.generate_black_legal_moves(piece_locations: board.piece_locations)
+      legal = Moves::MoveGenerator.generate_black_legal_moves(piece_locations: board.piece_locations, en_passant_square: board.en_passant_square)
       expect(legal.values.flatten).to be_empty
+    end
+
+    it 'last move is annotated with #' do
+      expect(board.moves.last).to end_with('#')
+    end
+  end
+
+  # ────────────────────────────────────────────────────────────
+  describe 'Halfmove clock (50-move rule)' do
+    let(:board) { Board.new }
+
+    it 'starts at 0' do
+      expect(board.halfmove_clock).to eq(0)
+    end
+
+    it 'increments on non-pawn, non-capture moves' do
+      board.make_move(algebraic: 'Nf3')
+      expect(board.halfmove_clock).to eq(1)
+      board.make_move(algebraic: 'Nf6')
+      expect(board.halfmove_clock).to eq(2)
+    end
+
+    it 'resets on pawn move' do
+      board.make_move(algebraic: 'Nf3')
+      board.make_move(algebraic: 'e5')
+      expect(board.halfmove_clock).to eq(0)
+    end
+
+    it 'resets on capture' do
+      play(board, %w[e4 d5 exd5])
+      expect(board.halfmove_clock).to eq(0)
+    end
+
+    it 'reports draw_50_move when clock reaches 100' do
+      # Set up a position where knights shuffle without pawn moves or captures
+      b = FenReader.read_from_str('4k3/8/8/8/8/8/8/4K2N w - - 99 1')
+      b.make_move(algebraic: 'Ng3')
+      expect(b.game_status).to eq(:draw_50_move)
+    end
+  end
+
+  # ────────────────────────────────────────────────────────────
+  describe 'Threefold repetition' do
+    let(:board) { Board.new }
+
+    it 'detects draw after the same position appears 3 times' do
+      # Knights cycle back to starting position 3 times
+      4.times do
+        board.make_move(algebraic: 'Nf3')
+        board.make_move(algebraic: 'Nf6')
+        board.make_move(algebraic: 'Ng1')
+        board.make_move(algebraic: 'Ng8')
+      end
+      expect(board.game_status).to eq(:draw_repetition)
+    end
+
+    it 'is ongoing before the third repetition' do
+      # Initial position is already in history (count=1).
+      # After 1 cycle (4 moves) the starting position appears twice — still ongoing.
+      1.times do
+        board.make_move(algebraic: 'Nf3')
+        board.make_move(algebraic: 'Nf6')
+        board.make_move(algebraic: 'Ng1')
+        board.make_move(algebraic: 'Ng8')
+      end
+      expect(board.game_status).to eq(:ongoing)
+    end
+  end
+
+  # ────────────────────────────────────────────────────────────
+  describe 'Insufficient material' do
+    it 'K vs K is a draw' do
+      b = FenReader.read_from_str('4k3/8/8/8/8/8/8/4K3 w - - 0 1')
+      expect(b.game_status).to eq(:draw_insufficient)
+    end
+
+    it 'K+N vs K is a draw' do
+      b = FenReader.read_from_str('4k3/8/8/8/8/8/8/4K2N w - - 0 1')
+      expect(b.game_status).to eq(:draw_insufficient)
+    end
+
+    it 'K+B vs K is a draw' do
+      b = FenReader.read_from_str('4k3/8/8/8/8/8/8/3BK3 w - - 0 1')
+      expect(b.game_status).to eq(:draw_insufficient)
+    end
+
+    it 'K vs K+N is a draw' do
+      b = FenReader.read_from_str('4k2n/8/8/8/8/8/8/4K3 w - - 0 1')
+      expect(b.game_status).to eq(:draw_insufficient)
+    end
+
+    it 'K+Q vs K is NOT a draw' do
+      b = FenReader.read_from_str('4k3/8/8/8/8/8/8/3QK3 w - - 0 1')
+      expect(b.game_status).to eq(:ongoing)
+    end
+
+    it 'K+R vs K is NOT a draw' do
+      b = FenReader.read_from_str('4k3/8/8/8/8/8/8/3RK3 w - - 0 1')
+      expect(b.game_status).to eq(:ongoing)
+    end
+  end
+
+  # ────────────────────────────────────────────────────────────
+  describe 'PGN export' do
+    it "generates correct PGN for Scholar's Mate" do
+      b = Board.new
+      play(b, %w[e4 e5 Bc4 Nc6 Qh5 Nf6 Qxf7])
+      expect(b.to_pgn).to eq("1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7#")
+    end
+
+    it 'generates correct PGN for Fool\'s Mate' do
+      b = Board.new
+      play(b, %w[f3 e5 g4 Qh4])
+      expect(b.to_pgn).to eq('1. f3 e5 2. g4 Qh4#')
+    end
+  end
+
+  # ────────────────────────────────────────────────────────────
+  describe 'Pawn edge-of-board wrap — no illegal diagonal capture' do
+    it 'h-file pawn cannot capture onto a-file of next rank' do
+      b = FenReader.read_from_str('4k3/8/8/7P/8/8/8/4K3 w - - 0 1')
+      white_moves = Moves::MoveGenerator.generate_white_legal_moves(piece_locations: b.piece_locations)
+      # h5 pawn should only have h6 as a legal move, not a wrapping diagonal
+      expect(white_moves['h5']).to eq(['h6'])
+    end
+
+    it 'a-file pawn cannot capture onto h-file of previous rank' do
+      b = FenReader.read_from_str('4k3/P7/8/8/8/8/8/4K3 w - - 0 1')
+      white_moves = Moves::MoveGenerator.generate_white_legal_moves(piece_locations: b.piece_locations)
+      # a7 pawn can only push to a8 (generates promotion moves), not wrap to h-file
+      expect(white_moves['a7'].all? { |m| m.start_with?('a8') }).to be true
     end
   end
 

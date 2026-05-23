@@ -17,7 +17,7 @@ module Moves
         this_piece_locations&.map do |loc|
           possible_moves = legal_moves_single_piece(loc:, piece_locations:, white_to_move:, en_passant_square:)
           if filter_out_moves_that_put_us_in_check
-            possible_moves = possible_moves.reject { |move| does_move_put_us_in_check(piece_locations:, white_to_move:, move:, from_loc: loc, king_position: our_king_location) }
+            possible_moves = possible_moves.reject { |move| does_move_put_us_in_check(piece_locations:, white_to_move:, move:, from_loc: loc, king_position: our_king_location, en_passant_square:) }
           end
           [loc, possible_moves]
         end.to_h
@@ -32,33 +32,23 @@ module Moves
         raise "Not Implemented!"
       end
 
-      # This is a naive implementation; it requires us to generate all legal moves for the opponent for every single one
-      # of our own possible moves. It would be considerably faster if we pre-generated the opponent moves, and then,
-      # for each of our moves, only recompute opponent moves that previously had the moving piece in its vision.
-      def does_move_put_us_in_check(piece_locations:, white_to_move:, move:, from_loc:, king_position:)
-        if king_position == '' || king_position.nil?
-          raise "CANNOT FIND KING"
-        end
-
-        piece_type = Move.extract_piece_type(algebraic: move, white_to_move:)
-        to_loc = Move.extract_to_loc(algebraic: move) 
-
-        full_move_obj = Move.new(algebraic: move, from_loc:, to_loc:, piece: piece_type)
-
-        cloned_piece_locations = {}
-        piece_locations.each do |piece_type, set_of_squares| 
-          cloned_piece_locations[piece_type] = Set.new unless cloned_piece_locations.keys.include?(piece_type)
-          cloned_piece_locations[piece_type] = set_of_squares.dup
-        end
-
-        future_piece_locations = BoardManipulation::update_piece_locations(piece_locations: cloned_piece_locations, move: full_move_obj)
-        opponent_moves = white_to_move ?
-          ::Moves::MoveGenerator.generate_black_legal_moves(piece_locations: future_piece_locations, filter_out_moves_that_put_us_in_check: false) :
-          ::Moves::MoveGenerator.generate_white_legal_moves(piece_locations: future_piece_locations, filter_out_moves_that_put_us_in_check: false)
+      # O(board_dimension) per candidate move: applies the move to a cloned position,
+      # then uses square_attacked_by? to check if the king square is under attack.
+      # Previously O(moves²) because it regenerated all opponent moves per candidate.
+      def does_move_put_us_in_check(piece_locations:, white_to_move:, move:, from_loc:, king_position:, en_passant_square: nil)
+        raise "CANNOT FIND KING" if king_position.nil? || king_position.empty?
 
         moving_piece = Move.extract_piece_type(algebraic: move, white_to_move:)
+        to_loc = Move.extract_to_loc(algebraic: move)
+        full_move_obj = Move.new(algebraic: move, from_loc:, to_loc:, piece: moving_piece)
+
+        future_piece_locations = piece_locations.transform_values(&:dup)
+        future_piece_locations = BoardManipulation.update_piece_locations(
+          piece_locations: future_piece_locations, move: full_move_obj, en_passant_square:
+        )
+
         king_loc = moving_piece.downcase == :k ? to_loc : king_position
-        opponent_moves&.any? { |piece, moves| moves.any? { |m| m.include?("x#{king_loc}") } }
+        ::BoardFacts.square_attacked_by?(square: king_loc, piece_locations: future_piece_locations, by_white: !white_to_move)
       end
 
     end
@@ -102,11 +92,15 @@ module Moves
         end
 
         # Capture (normal + en passant)...
+        # push_index ± 1 can wrap to an adjacent rank at board edges (e.g. h-file + 1 = a-file next rank).
+        # Guard by requiring the candidate is on the same rank as push_square.
+        push_rank = ::Converters.to_rank(algebraic: push_square)
         capture_prefix = "#{loc[0]}x"
         capture_candidates = [push_index - 1, push_index + 1]
         capture_candidates.each do |candidate|
+          next unless (0...64).include?(candidate)
           algebraic_candidate = ::Converters.to_algebraic(index: candidate)
-          next unless ::BoardFacts.different_rank(square_one: loc, square_two: algebraic_candidate)
+          next unless ::Converters.to_rank(algebraic: algebraic_candidate) == push_rank
 
           is_en_passant = algebraic_candidate == en_passant_square
           normal_capture = ::BoardFacts.piece_present(piece_locations:, square: algebraic_candidate) &&
@@ -342,12 +336,8 @@ module Moves
         raise 'Castling path is blocked' if ::BoardFacts.piece_present(piece_locations:, square: sq)
       end
 
-      opponent_attacks = white_to_move ?
-        generate_black_legal_moves(piece_locations:, filter_out_moves_that_put_us_in_check: false) :
-        generate_white_legal_moves(piece_locations:, filter_out_moves_that_put_us_in_check: false)
-
       paths[:king_path].each do |sq|
-        if opponent_attacks&.any? { |_, moves| moves.any? { |m| m.end_with?(sq) } }
+        if ::BoardFacts.square_attacked_by?(square: sq, piece_locations:, by_white: !white_to_move)
           raise 'King passes through or into check while castling'
         end
       end
@@ -369,19 +359,19 @@ module Moves
       piece_module.legal_moves(piece_locations:, white_to_move:, filter_out_moves_that_put_us_in_check:, en_passant_square:)
     end
 
-    def generate_white_legal_moves(piece_locations:, filter_out_moves_that_put_us_in_check: true)
+    def generate_white_legal_moves(piece_locations:, filter_out_moves_that_put_us_in_check: true, en_passant_square: nil)
       pieces = piece_locations.keys.select { |k| k.downcase == k }
-      generate_moves_for_side(pieces:, piece_locations:, filter_out_moves_that_put_us_in_check:)
+      generate_moves_for_side(pieces:, piece_locations:, filter_out_moves_that_put_us_in_check:, en_passant_square:)
     end
 
-    def generate_black_legal_moves(piece_locations:, filter_out_moves_that_put_us_in_check: true)
+    def generate_black_legal_moves(piece_locations:, filter_out_moves_that_put_us_in_check: true, en_passant_square: nil)
       pieces = piece_locations.keys.select { |k| k.upcase == k }
-      generate_moves_for_side(pieces:, piece_locations:, filter_out_moves_that_put_us_in_check:)
+      generate_moves_for_side(pieces:, piece_locations:, filter_out_moves_that_put_us_in_check:, en_passant_square:)
     end
 
     private
-    def generate_moves_for_side(pieces:, piece_locations:, filter_out_moves_that_put_us_in_check: true)
-      move_hashes = pieces.map { |piece_type| legal_moves_for(piece_type:, piece_locations:, filter_out_moves_that_put_us_in_check:) }
+    def generate_moves_for_side(pieces:, piece_locations:, filter_out_moves_that_put_us_in_check: true, en_passant_square: nil)
+      move_hashes = pieces.map { |piece_type| legal_moves_for(piece_type:, piece_locations:, filter_out_moves_that_put_us_in_check:, en_passant_square:) }
       move_hashes.reduce(&:merge)
     end
 
