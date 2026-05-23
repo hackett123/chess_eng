@@ -11,15 +11,15 @@ module Moves
     # returns a hash of format { starting_square: [legal_destination_squares] }
     # Modules which include `Piece` must define the private methods `piece_type` and `legal_moves_single_piece` sub-modules return lists of algebraic notation. It contains
     module Piece extend self
-      def legal_moves(piece_locations:, white_to_move:, filter_out_moves_that_put_us_in_check: true)
+      def legal_moves(piece_locations:, white_to_move:, filter_out_moves_that_put_us_in_check: true, en_passant_square: nil)
         our_king_location = ::BoardFacts.piece_type_locations(piece_locations:, white: white_to_move, piece_type: :k).first
         this_piece_locations = ::BoardFacts.piece_type_locations(piece_locations:, white: white_to_move, piece_type:)
         this_piece_locations&.map do |loc|
-          possible_moves = legal_moves_single_piece(loc:, piece_locations:, white_to_move:)
+          possible_moves = legal_moves_single_piece(loc:, piece_locations:, white_to_move:, en_passant_square:)
           if filter_out_moves_that_put_us_in_check
             possible_moves = possible_moves.reject { |move| does_move_put_us_in_check(piece_locations:, white_to_move:, move:, from_loc: loc, king_position: our_king_location) }
           end
-          [loc, possible_moves] 
+          [loc, possible_moves]
         end.to_h
       end
 
@@ -56,7 +56,9 @@ module Moves
           ::Moves::MoveGenerator.generate_black_legal_moves(piece_locations: future_piece_locations, filter_out_moves_that_put_us_in_check: false) :
           ::Moves::MoveGenerator.generate_white_legal_moves(piece_locations: future_piece_locations, filter_out_moves_that_put_us_in_check: false)
 
-        opponent_moves&.any? { |piece, moves| moves.any? { |m| m.include?("x#{king_position}") } }
+        moving_piece = Move.extract_piece_type(algebraic: move, white_to_move:)
+        king_loc = moving_piece.downcase == :k ? to_loc : king_position
+        opponent_moves&.any? { |piece, moves| moves.any? { |m| m.include?("x#{king_loc}") } }
       end
 
     end
@@ -69,38 +71,56 @@ module Moves
         :p
       end
 
-      # initially, we will ignore en-passent as well as promotion.
-      def legal_moves_single_piece(loc:, piece_locations:, white_to_move:)
+      PROMOTION_PIECES = %w[Q R B N]
+
+      def legal_moves_single_piece(loc:, piece_locations:, white_to_move:, en_passant_square: nil)
         sign = white_to_move ? 1 : -1
+        promotion_rank = white_to_move ? 8 : 1
         moves = []
-        # Push 1 square...
         index = ::Converters.to_index(algebraic: loc)
-        candidate = index + (sign * 8)
-        algebraic_candidate = ::Converters.to_algebraic(index: candidate)
-        moves << algebraic_candidate unless ::BoardFacts.piece_present(piece_locations:, square: algebraic_candidate)
+        push_index = index + (sign * 8)
+        push_square = ::Converters.to_algebraic(index: push_index)
+
+        # Push 1 square...
+        unless ::BoardFacts.piece_present(piece_locations:, square: push_square)
+          if ::Converters.to_rank(algebraic: push_square) == promotion_rank
+            PROMOTION_PIECES.each { |p| moves << "#{push_square}=#{p}" }
+          else
+            moves << push_square
+          end
+        end
 
         # Push 2 squares...
         if on_starting_rank(loc:, white_to_move:)
-          candidate = index + (sign * 8 * 2)
-          algebraic_candidate = ::Converters.to_algebraic(index: candidate)
+          double_push_index = index + (sign * 8 * 2)
+          double_push_square = ::Converters.to_algebraic(index: double_push_index)
           reqs = [
-            !::BoardFacts.piece_present(piece_locations:, square: algebraic_candidate),
-            !::BoardFacts.piece_present(piece_locations:, square: ::Converters.to_algebraic(index: candidate - (sign * 8)))
+            !::BoardFacts.piece_present(piece_locations:, square: double_push_square),
+            !::BoardFacts.piece_present(piece_locations:, square: push_square)
           ]
-          moves << algebraic_candidate if reqs.all?
+          moves << double_push_square if reqs.all?
         end
 
-        # Capture...
+        # Capture (normal + en passant)...
         capture_prefix = "#{loc[0]}x"
-        capture_candidates = [candidate - 1, candidate + 1] # this doesn't handle 'off the edge' considerations
+        capture_candidates = [push_index - 1, push_index + 1]
         capture_candidates.each do |candidate|
           algebraic_candidate = ::Converters.to_algebraic(index: candidate)
-          reqs = [
-            ::BoardFacts.piece_present(piece_locations:, square: algebraic_candidate),
-            ::BoardFacts.opponent_piece_at_square(white_to_move:, piece_locations:, square: algebraic_candidate),
-            ::BoardFacts.different_rank(square_one: loc, square_two: algebraic_candidate)
-          ]
-          moves << "#{capture_prefix}#{::Converters.to_algebraic(index:candidate)}" if reqs.all?
+          next unless ::BoardFacts.different_rank(square_one: loc, square_two: algebraic_candidate)
+
+          is_en_passant = algebraic_candidate == en_passant_square
+          normal_capture = ::BoardFacts.piece_present(piece_locations:, square: algebraic_candidate) &&
+                           ::BoardFacts.opponent_piece_at_square(white_to_move:, piece_locations:, square: algebraic_candidate)
+
+          if normal_capture
+            if ::Converters.to_rank(algebraic: algebraic_candidate) == promotion_rank
+              PROMOTION_PIECES.each { |p| moves << "#{capture_prefix}#{algebraic_candidate}=#{p}" }
+            else
+              moves << "#{capture_prefix}#{algebraic_candidate}"
+            end
+          elsif is_en_passant
+            moves << "#{capture_prefix}#{algebraic_candidate}"
+          end
         end
         moves
       end
@@ -122,7 +142,7 @@ module Moves
         :r
       end
 
-      def legal_moves_single_piece(loc:, piece_locations:, white_to_move:)
+      def legal_moves_single_piece(loc:, piece_locations:, white_to_move:, en_passant_square: nil)
         up_moves = vertical_moves(sign: 1, loc:, piece_locations:, white_to_move:)
         down_moves = vertical_moves(sign: -1, loc:, piece_locations:, white_to_move:)
         left_moves = horizontal_moves(sign: -1, loc:, piece_locations:, white_to_move:)
@@ -180,7 +200,7 @@ module Moves
 
       # L shape is formed by (+-8, +-2), and (+-16, +-1). These correspond to the horizontal and vertical Ls
       # for each of those 8 squares, check 1) on board, 2) appropriate rank distance from knight, and 3) piece present
-      def legal_moves_single_piece(loc:, piece_locations:, white_to_move:)
+      def legal_moves_single_piece(loc:, piece_locations:, white_to_move:, en_passant_square: nil)
         index = ::Converters.to_index(algebraic: loc)
         horizontal_l_candidates = [index + 8 + 2, index + 8 - 2, index - 8 + 2, index - 8 - 2]
         vertical_l_candidates = [index + 16 + 1, index + 16 - 1, index - 16 + 1, index - 16 - 1]
@@ -221,7 +241,7 @@ module Moves
         :b
       end
 
-      def legal_moves_single_piece(loc:, piece_locations:, white_to_move:)
+      def legal_moves_single_piece(loc:, piece_locations:, white_to_move:, en_passant_square: nil)
         up_right_moves = diagonal_moves(offset: 9, loc:, piece_locations:, white_to_move:)
         down_right_moves = diagonal_moves(offset: -7, loc:, piece_locations:, white_to_move:)
         up_left_moves = diagonal_moves(offset: 7, loc:, piece_locations:, white_to_move:)
@@ -261,7 +281,7 @@ module Moves
         :q
       end
 
-      def legal_moves_single_piece(loc:, piece_locations:, white_to_move:)
+      def legal_moves_single_piece(loc:, piece_locations:, white_to_move:, en_passant_square: nil)
         bishop_ish_moves = Bishop.send(:legal_moves_single_piece, loc:, piece_locations:, white_to_move:)
         rook_ish_moves = Rook.send(:legal_moves_single_piece, loc:, piece_locations:, white_to_move:)
         queen_moves = bishop_ish_moves + rook_ish_moves
@@ -276,7 +296,7 @@ module Moves
         :k
       end
 
-      def legal_moves_single_piece(loc:, piece_locations:, white_to_move:)
+      def legal_moves_single_piece(loc:, piece_locations:, white_to_move:, en_passant_square: nil)
         # we could just get the queen moves and filter by radii of 1, but I don't think that's more elegant
         index = ::Converters.to_index(algebraic: loc)
         rank = ::Converters.to_rank(algebraic: loc)
@@ -307,6 +327,32 @@ module Moves
       end
     end
 
+    CASTLING_PATHS = {
+      'O-O'   => { white: { between: ['f1', 'g1'], king_path: ['e1', 'f1', 'g1'] },
+                   black: { between: ['f8', 'g8'], king_path: ['e8', 'f8', 'g8'] } },
+      'O-O-O' => { white: { between: ['b1', 'c1', 'd1'], king_path: ['e1', 'd1', 'c1'] },
+                   black: { between: ['b8', 'c8', 'd8'], king_path: ['e8', 'd8', 'c8'] } }
+    }
+
+    def assert_castling_legal!(algebraic:, piece_locations:, white_to_move:)
+      side = white_to_move ? :white : :black
+      paths = CASTLING_PATHS[algebraic][side]
+
+      paths[:between].each do |sq|
+        raise 'Castling path is blocked' if ::BoardFacts.piece_present(piece_locations:, square: sq)
+      end
+
+      opponent_attacks = white_to_move ?
+        generate_black_legal_moves(piece_locations:, filter_out_moves_that_put_us_in_check: false) :
+        generate_white_legal_moves(piece_locations:, filter_out_moves_that_put_us_in_check: false)
+
+      paths[:king_path].each do |sq|
+        if opponent_attacks&.any? { |_, moves| moves.any? { |m| m.end_with?(sq) } }
+          raise 'King passes through or into check while castling'
+        end
+      end
+    end
+
     PIECE_TYPE_TO_MODULE = {
       p: Pawn,
       r: Rook,
@@ -316,9 +362,11 @@ module Moves
       k: King
     }
 
-    def legal_moves_for(piece_type:, piece_locations:, filter_out_moves_that_put_us_in_check: true)
+    def legal_moves_for(piece_type:, piece_locations:, filter_out_moves_that_put_us_in_check: true, en_passant_square: nil)
       white_to_move = piece_type.downcase == piece_type
-      PIECE_TYPE_TO_MODULE[piece_type.downcase].legal_moves(piece_locations:, white_to_move:, filter_out_moves_that_put_us_in_check:)
+      piece_module = PIECE_TYPE_TO_MODULE[piece_type.downcase]
+      return {} unless piece_module
+      piece_module.legal_moves(piece_locations:, white_to_move:, filter_out_moves_that_put_us_in_check:, en_passant_square:)
     end
 
     def generate_white_legal_moves(piece_locations:, filter_out_moves_that_put_us_in_check: true)

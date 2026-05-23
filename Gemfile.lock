@@ -2,6 +2,11 @@ GEM
   remote: https://rubygems.org/
   specs:
     diff-lcs (1.5.1)
+    language_server-protocol (3.17.0.5)
+    logger (1.7.0)
+    prism (1.7.0)
+    rbs (3.10.0)
+      logger
     rspec (3.13.0)
       rspec-core (~> 3.13.0)
       rspec-expectations (~> 3.13.0)
@@ -15,6 +20,10 @@ GEM
       diff-lcs (>= 1.2.0, < 2.0)
       rspec-support (~> 3.13.0)
     rspec-support (3.13.1)
+    ruby-lsp (0.26.4)
+      language_server-protocol (~> 3.17.0)
+      prism (>= 1.2, < 2.0)
+      rbs (>= 3, < 5)
 
 PLATFORMS
   ruby
@@ -22,6 +31,7 @@ PLATFORMS
 
 DEPENDENCIES
   rspec
+  ruby-lsp
 
 BUNDLED WITH
    2.5.23
