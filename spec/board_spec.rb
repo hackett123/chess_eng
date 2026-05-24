@@ -29,14 +29,14 @@ describe Board do
     it "has everything in the right place" do
       subject
       expected_board = <<-BOARD
-♖️ - ♗️ ♕️ ♔️ ♗️ - ♖️
-♙️ ♙️ - ♙️ ♙️ ♙️ ♙️ ♙️
-- - ♘️ - - - - -
-- - - ♘️ ♟ - - -
-- - - ♙️ - - - -
-- - ♟ - - ♞️ - -
-♟ ♟ - - - ♟ ♟ ♟
-♜ ♞️ ♝️ ♛️ ♚️ ♝️ - ♜
+R . B Q K B . R
+P P . P P P P P
+. . N . . . . .
+. . . N p . . .
+. . . P . . . .
+. . p . . n . .
+p p . . . p p p
+r n b q k b . r
 BOARD
       expect(board.show).to eq(expected_board.strip)
     end

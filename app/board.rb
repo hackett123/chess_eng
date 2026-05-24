@@ -16,19 +16,9 @@ class Board
   attr_reader :piece_locations, :board_string, :moves, :white_to_move,
               :legal_castles, :en_passant_square, :halfmove_clock
 
-  PIECE_TYPE_TO_SYMBOLS = {
-   K: '♔️',
-   Q: '♕️',
-   B: '♗️',
-   N: '♘️',
-   P: '♙️',
-   R: '♖️',
-   k: '♚️',
-   q: '♛️',
-   b: '♝️',
-   n: '♞️',
-   p: '♟',
-   r: '♜'
+  PIECE_DISPLAY = {
+    K: 'K', Q: 'Q', B: 'B', N: 'N', P: 'P', R: 'R',
+    k: 'k', q: 'q', b: 'b', n: 'n', p: 'p', r: 'r'
   }
 
   def initialize(piece_locations: nil, board_string: nil, white_to_move: nil, legal_castles: nil, en_passant_square: nil, halfmove_clock: nil)
@@ -73,8 +63,16 @@ class Board
   end
 
   def make_move(algebraic:, print: false)
+    user_suffix = algebraic[/[+#]$/] || ''
+    move = Moves::Move.from_algebraic(algebraic:, piece_locations:, white_to_move:, legal_castles:, en_passant_square:)
+
+    unless user_suffix.empty?
+      actual = preview_check_annotation(move:)
+      raise "Move does not give #{user_suffix == '#' ? 'checkmate' : 'check'}" unless user_suffix == actual
+    end
+
     print_move(algebraic:) if print
-    _make_move(move: Moves::Move.from_algebraic(algebraic:, piece_locations:, white_to_move:, legal_castles:, en_passant_square:))
+    _make_move(move:)
     show(print:)
   end
 
@@ -102,7 +100,7 @@ class Board
         ranks.append(rank.strip)
         rank = ""
       end
-      piece_str = (PIECE_TYPE_TO_SYMBOLS[c.to_sym] || "-") + ' '
+      piece_str = (PIECE_DISPLAY[c.to_sym] || '.') + ' '
       rank += piece_str
     end
     # get last rank in
@@ -135,8 +133,18 @@ private
     @position_history << position_key
   end
 
-  # Appends '+' if opponent is in check, '#' if checkmated, '' otherwise.
   def check_annotation
+    compute_check_annotation(piece_locations:, white_to_move:, en_passant_square:)
+  end
+
+  def preview_check_annotation(move:)
+    locs_copy = piece_locations.transform_values(&:dup)
+    new_locs  = BoardManipulation.update_piece_locations(piece_locations: locs_copy, move:, en_passant_square:)
+    new_ep    = compute_en_passant_square(move:)
+    compute_check_annotation(piece_locations: new_locs, white_to_move: !white_to_move, en_passant_square: new_ep)
+  end
+
+  def compute_check_annotation(piece_locations:, white_to_move:, en_passant_square:)
     king_sq = BoardFacts.piece_type_locations(piece_locations:, white: white_to_move, piece_type: :k).first
     return '' unless king_sq
     return '' unless BoardFacts.square_attacked_by?(square: king_sq, piece_locations:, by_white: !white_to_move)

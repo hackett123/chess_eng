@@ -22,6 +22,7 @@ module Moves
     # Requires the hash of all piece locations, and can save time by receiving the white_to_move bool
     # Raises an error if the move is illegal
     def self.from_algebraic(algebraic:, piece_locations:, white_to_move:, legal_castles: '', en_passant_square: nil)
+      algebraic = algebraic.delete('+#')
       if CASTLING_DETAILS.key?(algebraic)
         return from_castling(algebraic:, piece_locations:, white_to_move:, legal_castles:)
       end
