@@ -1,54 +1,166 @@
 require_relative 'board_facts'
+require_relative 'board_manipulation'
 require_relative 'move_generator'
+require_relative 'converters'
 
-# Static position evaluator.
-# Returns a score in centipawns from white's perspective (positive = white better).
+# Static position evaluator + minimax search.
+# Scores are in centipawns from white's perspective (positive = white better).
 module Evaluator
   extend self
 
   PIECE_VALUES = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 0 }.freeze
+  MATE_SCORE   = 100_000
+  CASTLING_TO  = { 'O-O' => { true => 'g1', false => 'g8' },
+                   'O-O-O' => { true => 'c1', false => 'c8' } }.freeze
 
   def evaluate(piece_locations:)
     score = 0
     piece_locations.each do |piece_type, squares|
       value = PIECE_VALUES[piece_type.downcase]
       next if value.nil? || squares.empty?
-      count = squares.size
-      # white pieces are lowercase — positive; black (uppercase) — negative
-      score += piece_type == piece_type.downcase ? value * count : -(value * count)
+      score += piece_type == piece_type.downcase ? value * squares.size : -(value * squares.size)
     end
     score
   end
 
-  # Pick the best move for the given side using 1-ply minimax (looks one full move ahead).
-  # Returns the chosen move string (algebraic), or nil if no moves.
+  # Returns the best move string (algebraic) for the side to move, searching 3 plies deep.
   def best_move(piece_locations:, white_to_move:, en_passant_square: nil, legal_castles: '')
     all_legal = white_to_move ?
       Moves::MoveGenerator.generate_white_legal_moves(piece_locations:, en_passant_square:) :
       Moves::MoveGenerator.generate_black_legal_moves(piece_locations:, en_passant_square:)
 
-    candidates = all_legal.flat_map { |from, tos| tos.map { |to| [from, to] } }
+    candidates = all_legal.flat_map { |from, tos| tos.map { |m| [from, m] } }.shuffle
     return nil if candidates.empty?
 
-    scored = candidates.filter_map do |from, move_str|
-      move_obj = begin
-        Moves::Move.from_algebraic(
-          algebraic: move_str, piece_locations:,
-          white_to_move:, legal_castles:, en_passant_square:
-        )
-      rescue
-        next
-      end
+    best_score    = white_to_move ? -Float::INFINITY : Float::INFINITY
+    best_move_str = nil
+    alpha         = -Float::INFINITY
+    beta          =  Float::INFINITY
 
-      future = piece_locations.transform_values(&:dup)
-      future = BoardManipulation.update_piece_locations(
-        piece_locations: future, move: move_obj, en_passant_square:
+    candidates.each do |from_loc, move_str|
+      move_obj = build_move_fast(from_loc, move_str, piece_locations, white_to_move)
+      next unless move_obj
+
+      new_locs = BoardManipulation.update_piece_locations(
+        piece_locations: piece_locations.transform_values(&:dup),
+        move: move_obj, en_passant_square:
       )
-      [evaluate(piece_locations: future) + rand(-5..5), from, move_str]
+
+      score = minimax(
+        piece_locations: new_locs,
+        white_to_move:   !white_to_move,
+        en_passant_square: next_ep(move_obj),
+        legal_castles:   next_castling_rights(legal_castles, move_obj),
+        depth: 2,
+        alpha:, beta:
+      )
+
+      if white_to_move
+        if score > best_score
+          best_score    = score
+          best_move_str = move_str
+        end
+        alpha = [alpha, score].max
+      else
+        if score < best_score
+          best_score    = score
+          best_move_str = move_str
+        end
+        beta = [beta, score].min
+      end
     end
 
-    return nil if scored.empty?
-    _, _from, move_str = white_to_move ? scored.max_by(&:first) : scored.min_by(&:first)
-    move_str
+    best_move_str
+  end
+
+  private
+
+  def minimax(piece_locations:, white_to_move:, en_passant_square:, legal_castles:, depth:, alpha:, beta:)
+    return evaluate(piece_locations:) if depth == 0
+
+    all_legal = white_to_move ?
+      Moves::MoveGenerator.generate_white_legal_moves(piece_locations:, en_passant_square:) :
+      Moves::MoveGenerator.generate_black_legal_moves(piece_locations:, en_passant_square:)
+
+    candidates = all_legal.flat_map { |from, tos| tos.map { |m| [from, m] } }
+
+    if candidates.empty?
+      king_sq = BoardFacts.piece_type_locations(piece_locations:, white: white_to_move, piece_type: :k).first
+      in_check = king_sq && BoardFacts.square_attacked_by?(square: king_sq, piece_locations:, by_white: !white_to_move)
+      return in_check ? (white_to_move ? -MATE_SCORE : MATE_SCORE) : 0
+    end
+
+    if white_to_move
+      best = -Float::INFINITY
+      candidates.each do |from_loc, move_str|
+        move_obj = build_move_fast(from_loc, move_str, piece_locations, true)
+        next unless move_obj
+
+        new_locs = BoardManipulation.update_piece_locations(
+          piece_locations: piece_locations.transform_values(&:dup),
+          move: move_obj, en_passant_square:
+        )
+        score = minimax(
+          piece_locations: new_locs, white_to_move: false,
+          en_passant_square: next_ep(move_obj),
+          legal_castles: next_castling_rights(legal_castles, move_obj),
+          depth: depth - 1, alpha:, beta:
+        )
+        best  = [best, score].max
+        alpha = [alpha, best].max
+        break if beta <= alpha
+      end
+      best
+    else
+      best = Float::INFINITY
+      candidates.each do |from_loc, move_str|
+        move_obj = build_move_fast(from_loc, move_str, piece_locations, false)
+        next unless move_obj
+
+        new_locs = BoardManipulation.update_piece_locations(
+          piece_locations: piece_locations.transform_values(&:dup),
+          move: move_obj, en_passant_square:
+        )
+        score = minimax(
+          piece_locations: new_locs, white_to_move: true,
+          en_passant_square: next_ep(move_obj),
+          legal_castles: next_castling_rights(legal_castles, move_obj),
+          depth: depth - 1, alpha:, beta:
+        )
+        best = [best, score].min
+        beta = [beta, best].min
+        break if beta <= alpha
+      end
+      best
+    end
+  end
+
+  def build_move_fast(from_loc, move_str, piece_locations, white_to_move)
+    piece_type = piece_locations.each { |pt, sqs| break pt if sqs.include?(from_loc) }
+    return nil unless piece_type.is_a?(Symbol)
+    to_loc = CASTLING_TO.dig(move_str, white_to_move) ||
+             Moves::Move.extract_to_loc(algebraic: move_str)
+    Moves::Move.new(algebraic: move_str, from_loc:, to_loc:, piece: piece_type)
+  end
+
+  def next_ep(move)
+    return nil unless move.piece.downcase == :p
+    from_rank = Converters.to_rank(algebraic: move.from_loc)
+    to_rank   = Converters.to_rank(algebraic: move.to_loc)
+    return nil unless (to_rank - from_rank).abs == 2
+    "#{move.from_loc[0]}#{(from_rank + to_rank) / 2}"
+  end
+
+  def next_castling_rights(rights, move)
+    rights = rights.dup
+    case move.from_loc
+    when 'e1' then rights.delete!('k'); rights.delete!('q')
+    when 'e8' then rights.delete!('K'); rights.delete!('Q')
+    when 'h1' then rights.delete!('k')
+    when 'a1' then rights.delete!('q')
+    when 'h8' then rights.delete!('K')
+    when 'a8' then rights.delete!('Q')
+    end
+    rights
   end
 end

@@ -158,7 +158,7 @@ module Moves
           curr_index += (sign * 1)
           collision = ::BoardFacts.piece_present(piece_locations:, square: ::Converters.to_algebraic(index: curr_index))
         end
-        if collision
+        if collision && in_bounds(curr_index) && starting_rank == ::Converters.to_rank(algebraic: ::Converters.to_algebraic(index: curr_index))
           if ::BoardFacts.opponent_piece_at_square(white_to_move:, piece_locations:, square: ::Converters.to_algebraic(index: curr_index))
             moves << "Rx#{::Converters.to_algebraic(index: curr_index)}"
           end
@@ -258,7 +258,7 @@ module Moves
           collision = ::BoardFacts.piece_present(piece_locations:, square: ::Converters.to_algebraic(index: curr_index))
         end
 
-        if collision
+        if collision && in_bounds(curr_index) && ((curr_rank - last_rank).abs == 1)
           if ::BoardFacts.opponent_piece_at_square(white_to_move:, piece_locations:, square: ::Converters.to_algebraic(index: curr_index))
             moves << "Bx#{::Converters.to_algebraic(index: curr_index)}"
           end
