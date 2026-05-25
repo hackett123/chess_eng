@@ -21,6 +21,13 @@ class Board
     k: 'k', q: 'q', b: 'b', n: 'n', p: 'p', r: 'r'
   }
 
+  LIGHT_SQ      = "\e[48;5;180m"
+  DARK_SQ       = "\e[48;5;94m"
+  WHITE_PC      = "\e[97;1m"
+  BLACK_PC      = "\e[30;1m"
+  ANSI_RESET    = "\e[0m"
+
+
   def initialize(piece_locations: nil, board_string: nil, white_to_move: nil, legal_castles: nil, en_passant_square: nil, halfmove_clock: nil)
     @piece_locations = piece_locations || {
       p: ['a2', 'b2', 'c2', 'd2', 'e2', 'f2', 'g2', 'h2'].to_set,
@@ -53,8 +60,8 @@ class Board
     return :draw_insufficient if insufficient_material?
 
     all_moves = white_to_move ?
-      Moves::MoveGenerator.generate_white_legal_moves(piece_locations:, en_passant_square:) :
-      Moves::MoveGenerator.generate_black_legal_moves(piece_locations:, en_passant_square:)
+      Moves::MoveGenerator.generate_white_legal_moves(piece_locations:, en_passant_square:, legal_castles:) :
+      Moves::MoveGenerator.generate_black_legal_moves(piece_locations:, en_passant_square:, legal_castles:)
     return :ongoing if all_moves&.any? { |_, legal| legal.any? }
 
     king_sq = BoardFacts.piece_type_locations(piece_locations:, white: white_to_move, piece_type: :k).first
@@ -119,6 +126,26 @@ class Board
     ranks.join("\n")
   end
 
+  def render
+    rows = []
+    board_string.chars.each_slice(8).each_with_index do |rank_chars, i|
+      row = " #{i + 1} "
+      rank_chars.each_with_index do |c, j|
+        sq_color = (i + j).odd? ? LIGHT_SQ : DARK_SQ
+        if c == '0'
+          row += "#{sq_color}   #{ANSI_RESET}"
+        else
+          pc_color = c == c.upcase ? BLACK_PC : WHITE_PC
+          row += "#{sq_color}#{pc_color} #{PIECE_DISPLAY[c.to_sym]} #{ANSI_RESET}"
+        end
+      end
+      rows << row
+    end
+    rows.reverse!
+    rows << "   #{ ('a'..'h').map { |f| " #{f} " }.join }"
+    rows.join("\n")
+  end
+
 private
 
   # At this point we assume the move is legal.
@@ -150,8 +177,8 @@ private
     return '' unless BoardFacts.square_attacked_by?(square: king_sq, piece_locations:, by_white: !white_to_move)
 
     all_moves = white_to_move ?
-      Moves::MoveGenerator.generate_white_legal_moves(piece_locations:, en_passant_square:) :
-      Moves::MoveGenerator.generate_black_legal_moves(piece_locations:, en_passant_square:)
+      Moves::MoveGenerator.generate_white_legal_moves(piece_locations:, en_passant_square:, legal_castles:) :
+      Moves::MoveGenerator.generate_black_legal_moves(piece_locations:, en_passant_square:, legal_castles:)
     all_moves&.any? { |_, legal| legal.any? } ? '+' : '#'
   end
 

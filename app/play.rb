@@ -44,20 +44,23 @@ RESULT_MESSAGES = {
   draw_insufficient: 'Draw — insufficient material.',
 }.freeze
 
-def show_position(board, book, in_book)
-  puts board.show
+human_side  = human_white ? 'White' : 'Black'
+engine_side = human_white ? 'Black' : 'White'
+
+def show_position(board, book, in_book, human_side:, engine_side:, notice: nil)
+  system('clear')
+  puts "You play #{human_side}  |  Engine plays #{engine_side}"
+  puts notice unless notice.nil? || notice.empty?
+  puts board.render
   if in_book
     name = book.current_name(board.moves)
-    puts "Opening: #{name}" if name
+    puts "  Opening: #{name}" if name
   end
   puts
 end
 
-human_side  = human_white ? 'White' : 'Black'
-engine_side = human_white ? 'Black' : 'White'
-puts "You are #{human_side}. Engine plays #{engine_side}."
-puts opening_name ? "Requested line: #{opening_name}" : "No opening specified — picking randomly from book."
-show_position(board, book, in_book)
+opening_notice = opening_name ? "Requested line: #{opening_name}" : "No opening specified — picking randomly from book."
+show_position(board, book, in_book, human_side:, engine_side:, notice: opening_notice)
 
 loop do
   status = board.game_status
@@ -76,17 +79,19 @@ loop do
     begin
       board.make_move(algebraic: input.strip)
 
+      notice = nil
       if in_book && !book.in_book?(board.moves, opening_filter: opening_name)
         in_book = false
-        puts "* Out of opening book after: #{board.moves.last}"
+        notice = "* Out of opening book after: #{board.moves.last}"
       end
 
-      show_position(board, book, in_book)
+      show_position(board, book, in_book, human_side:, engine_side:, notice:)
     rescue RuntimeError => e
       puts "Illegal move: #{e.message}"
     end
 
   else
+    notices = []
     move = nil
 
     if in_book
@@ -95,7 +100,7 @@ loop do
         move = candidates.sample
       else
         in_book = false
-        puts "* Engine is out of opening book."
+        notices << "* Engine is out of opening book."
       end
     end
 
@@ -109,15 +114,15 @@ loop do
     end
 
     if move
-      puts "Engine plays: #{move}"
       board.make_move(algebraic: move)
+      notices << "Engine plays: #{board.moves.last}"
 
       if in_book && !book.in_book?(board.moves, opening_filter: opening_name)
         in_book = false
-        puts "* Out of opening book after: #{board.moves.last}"
+        notices << "* Out of opening book after: #{board.moves.last}"
       end
 
-      show_position(board, book, in_book)
+      show_position(board, book, in_book, human_side:, engine_side:, notice: notices.join("\n"))
     else
       puts 'Engine has no legal moves.'
       break

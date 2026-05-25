@@ -2,6 +2,7 @@ require_relative 'board_facts'
 require_relative 'board_manipulation'
 require_relative 'move_generator'
 require_relative 'converters'
+require_relative 'heuristics'
 
 # Static position evaluator + minimax search.
 # Scores are in centipawns from white's perspective (positive = white better).
@@ -26,12 +27,15 @@ module Evaluator
   # Returns the best move string (algebraic) for the side to move, searching 3 plies deep.
   def best_move(piece_locations:, white_to_move:, en_passant_square: nil, legal_castles: '')
     all_legal = white_to_move ?
-      Moves::MoveGenerator.generate_white_legal_moves(piece_locations:, en_passant_square:) :
-      Moves::MoveGenerator.generate_black_legal_moves(piece_locations:, en_passant_square:)
+      Moves::MoveGenerator.generate_white_legal_moves(piece_locations:, en_passant_square:, legal_castles:) :
+      Moves::MoveGenerator.generate_black_legal_moves(piece_locations:, en_passant_square:, legal_castles:)
 
-    candidates = all_legal.flat_map { |from, tos| tos.map { |m| [from, m] } }.shuffle
+    candidates = all_legal.flat_map { |from, tos| tos.map { |m| [from, m] } }
     return nil if candidates.empty?
 
+    heat       = Heuristics.heatmap(piece_locations:)
+    candidates = Heuristics.rank_candidates(candidates:, piece_locations:, white_to_move:, heat:)
+    depth      = search_depth(piece_locations)
     best_score    = white_to_move ? -Float::INFINITY : Float::INFINITY
     best_move_str = nil
     alpha         = -Float::INFINITY
@@ -51,7 +55,7 @@ module Evaluator
         white_to_move:   !white_to_move,
         en_passant_square: next_ep(move_obj),
         legal_castles:   next_castling_rights(legal_castles, move_obj),
-        depth: 2,
+        depth:,
         alpha:, beta:
       )
 
@@ -75,12 +79,22 @@ module Evaluator
 
   private
 
+  # Maps piece count to minimax depth (best_move adds 1 ply at root, so total = depth + 1).
+  # Fewer pieces → lower branching factor → deeper search stays fast.
+  def search_depth(piece_locations)
+    total = piece_locations.values.sum(&:size)
+    if    total <= 12 then 4   # 5 total plies — endgame
+    elsif total <= 20 then 3   # 4 total plies — late middlegame
+    else                   2   # 3 total plies — opening / middlegame
+    end
+  end
+
   def minimax(piece_locations:, white_to_move:, en_passant_square:, legal_castles:, depth:, alpha:, beta:)
     return evaluate(piece_locations:) if depth == 0
 
     all_legal = white_to_move ?
-      Moves::MoveGenerator.generate_white_legal_moves(piece_locations:, en_passant_square:) :
-      Moves::MoveGenerator.generate_black_legal_moves(piece_locations:, en_passant_square:)
+      Moves::MoveGenerator.generate_white_legal_moves(piece_locations:, en_passant_square:, legal_castles:) :
+      Moves::MoveGenerator.generate_black_legal_moves(piece_locations:, en_passant_square:, legal_castles:)
 
     candidates = all_legal.flat_map { |from, tos| tos.map { |m| [from, m] } }
 

@@ -359,20 +359,42 @@ module Moves
       piece_module.legal_moves(piece_locations:, white_to_move:, filter_out_moves_that_put_us_in_check:, en_passant_square:)
     end
 
-    def generate_white_legal_moves(piece_locations:, filter_out_moves_that_put_us_in_check: true, en_passant_square: nil)
+    def generate_white_legal_moves(piece_locations:, filter_out_moves_that_put_us_in_check: true, en_passant_square: nil, legal_castles: '')
       pieces = piece_locations.keys.select { |k| k.downcase == k }
-      generate_moves_for_side(pieces:, piece_locations:, filter_out_moves_that_put_us_in_check:, en_passant_square:)
+      moves  = generate_moves_for_side(pieces:, piece_locations:, filter_out_moves_that_put_us_in_check:, en_passant_square:) || {}
+      add_castling_moves(moves:, piece_locations:, white_to_move: true, legal_castles:)
+      moves
     end
 
-    def generate_black_legal_moves(piece_locations:, filter_out_moves_that_put_us_in_check: true, en_passant_square: nil)
+    def generate_black_legal_moves(piece_locations:, filter_out_moves_that_put_us_in_check: true, en_passant_square: nil, legal_castles: '')
       pieces = piece_locations.keys.select { |k| k.upcase == k }
-      generate_moves_for_side(pieces:, piece_locations:, filter_out_moves_that_put_us_in_check:, en_passant_square:)
+      moves  = generate_moves_for_side(pieces:, piece_locations:, filter_out_moves_that_put_us_in_check:, en_passant_square:) || {}
+      add_castling_moves(moves:, piece_locations:, white_to_move: false, legal_castles:)
+      moves
     end
 
     private
+
     def generate_moves_for_side(pieces:, piece_locations:, filter_out_moves_that_put_us_in_check: true, en_passant_square: nil)
       move_hashes = pieces.map { |piece_type| legal_moves_for(piece_type:, piece_locations:, filter_out_moves_that_put_us_in_check:, en_passant_square:) }
       move_hashes.reduce(&:merge)
+    end
+
+    # Appends "O-O" / "O-O-O" to the king's move list when castling is legal.
+    # assert_castling_legal! already verifies the path is clear and unattacked.
+    def add_castling_moves(moves:, piece_locations:, white_to_move:, legal_castles:)
+      rights = white_to_move ? [['O-O', 'k'], ['O-O-O', 'q']] : [['O-O', 'K'], ['O-O-O', 'Q']]
+      king_sq = ::BoardFacts.piece_type_locations(piece_locations:, white: white_to_move, piece_type: :k).first
+      return unless king_sq
+      rights.each do |castle, right|
+        next unless legal_castles.include?(right)
+        begin
+          assert_castling_legal!(algebraic: castle, piece_locations:, white_to_move:)
+          (moves[king_sq] ||= []) << castle
+        rescue
+          # path blocked or through check — skip
+        end
+      end
     end
 
   end

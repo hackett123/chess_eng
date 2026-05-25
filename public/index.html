@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Chess Engine</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: #1e1e1e;
+    color: #d4d4d4;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 16px;
+  }
+
+  h1 {
+    font-size: 1.25rem;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    color: #a0a0a0;
+    margin-bottom: 20px;
+  }
+
+  /* ── layout ── */
+  #app {
+    display: flex;
+    gap: 24px;
+    align-items: flex-start;
+  }
+
+  /* ── board wrapper (board + coordinate labels) ── */
+  #board-wrap {
+    display: grid;
+    grid-template-areas:
+      ". board"
+      "ranks board"
+      ". files";
+    grid-template-columns: 18px 512px;
+    grid-template-rows: 0 512px 18px;
+    user-select: none;
+  }
+
+  #rank-labels {
+    grid-area: ranks;
+    display: flex;
+    flex-direction: column;
+  }
+  #rank-labels span {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    color: #666;
+  }
+
+  #file-labels {
+    grid-area: files;
+    display: flex;
+  }
+  #file-labels span {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    color: #666;
+  }
+
+  #board {
+    grid-area: board;
+    display: grid;
+    grid-template-columns: repeat(8, 64px);
+    grid-template-rows: repeat(8, 64px);
+    width: 512px;
+    height: 512px;
+    border: 2px solid #444;
+  }
+
+  /* ── squares ── */
+  .sq {
+    width: 64px;
+    height: 64px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    position: relative;
+    transition: background 0.08s;
+  }
+  .sq.light { background: #f0d9b5; }
+  .sq.dark  { background: #b58863; }
+
+  .sq.last-from, .sq.last-to {
+    background: #cdd16e !important;
+  }
+  .sq.selected {
+    background: #7fc97f !important;
+  }
+  /* dot for empty legal destinations */
+  .sq.can-move::after {
+    content: '';
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: rgba(0,0,0,0.18);
+    pointer-events: none;
+  }
+  /* ring for occupied legal destinations (captures) */
+  .sq.can-capture::after {
+    content: '';
+    position: absolute;
+    inset: 3px;
+    border-radius: 50%;
+    border: 4px solid rgba(0,0,0,0.22);
+    pointer-events: none;
+  }
+
+  /* ── pieces ── */
+  .piece {
+    font-size: 46px;
+    line-height: 1;
+    pointer-events: none;
+    position: relative;
+    z-index: 1;
+  }
+  .piece.white {
+    color: #fff;
+    text-shadow:
+      -1px -1px 0 #555,
+       1px -1px 0 #555,
+      -1px  1px 0 #555,
+       1px  1px 0 #555;
+  }
+  .piece.black {
+    color: #1a1a1a;
+    text-shadow:
+      -1px -1px 0 rgba(255,255,255,.25),
+       1px -1px 0 rgba(255,255,255,.25),
+      -1px  1px 0 rgba(255,255,255,.25),
+       1px  1px 0 rgba(255,255,255,.25);
+  }
+
+  /* ── sidebar ── */
+  #sidebar {
+    width: 260px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .panel {
+    background: #2a2a2a;
+    border: 1px solid #3a3a3a;
+    border-radius: 6px;
+    padding: 14px;
+  }
+  .panel-title {
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #666;
+    margin-bottom: 10px;
+  }
+
+  /* status panel */
+  #status-text {
+    font-size: 0.95rem;
+    color: #d4d4d4;
+    min-height: 1.2em;
+  }
+  #opening-text {
+    font-size: 0.8rem;
+    color: #888;
+    margin-top: 6px;
+    min-height: 1em;
+  }
+  #notice-text {
+    font-size: 0.8rem;
+    color: #a0b8a0;
+    margin-top: 6px;
+    min-height: 1em;
+    white-space: pre-line;
+  }
+  #thinking-indicator {
+    font-size: 0.8rem;
+    color: #d4a44c;
+    margin-top: 6px;
+    display: none;
+  }
+
+  /* move list */
+  #move-list {
+    font-size: 0.85rem;
+    font-family: 'Courier New', monospace;
+    color: #c0c0c0;
+    max-height: 260px;
+    overflow-y: auto;
+    line-height: 1.7;
+  }
+  #move-list:empty::before {
+    content: 'No moves yet.';
+    color: #555;
+    font-style: italic;
+    font-family: inherit;
+  }
+  .move-pair { display: flex; gap: 4px; }
+  .move-num  { color: #666; min-width: 28px; }
+  .move-w    { color: #d4d4d4; min-width: 68px; cursor: default; }
+  .move-b    { color: #a0a0a0; cursor: default; }
+
+  /* new game form */
+  .form-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  .form-row label {
+    font-size: 0.75rem;
+    color: #777;
+    letter-spacing: 0.04em;
+  }
+  .form-row select,
+  .form-row input {
+    background: #1e1e1e;
+    border: 1px solid #444;
+    border-radius: 4px;
+    color: #d4d4d4;
+    padding: 6px 8px;
+    font-size: 0.85rem;
+    width: 100%;
+  }
+  .form-row select:focus,
+  .form-row input:focus {
+    outline: none;
+    border-color: #6a9f6a;
+  }
+
+  button {
+    background: #3a5a3a;
+    border: none;
+    border-radius: 4px;
+    color: #c8e6c8;
+    cursor: pointer;
+    font-size: 0.85rem;
+    font-weight: 600;
+    padding: 8px 16px;
+    width: 100%;
+    transition: background 0.15s;
+  }
+  button:hover { background: #4a7a4a; }
+  button:active { background: #2a4a2a; }
+  button:disabled {
+    background: #333;
+    color: #555;
+    cursor: default;
+  }
+
+  /* result overlay */
+  #result-banner {
+    display: none;
+    background: #2a2a2a;
+    border: 1px solid #555;
+    border-radius: 6px;
+    padding: 14px;
+    text-align: center;
+  }
+  #result-banner .result-msg {
+    font-size: 1.1rem;
+    font-weight: 600;
+    color: #e0c060;
+    margin-bottom: 8px;
+  }
+</style>
+</head>
+<body>
+
+<h1>Chess Engine</h1>
+
+<div id="app">
+
+  <div id="board-wrap">
+    <div id="rank-labels"></div>
+    <div id="board"></div>
+    <div id="file-labels"></div>
+  </div>
+
+  <div id="sidebar">
+
+    <div class="panel">
+      <div class="panel-title">Game</div>
+      <div id="status-text">Loading…</div>
+      <div id="opening-text"></div>
+      <div id="notice-text"></div>
+      <div id="thinking-indicator">Engine is thinking…</div>
+    </div>
+
+    <div id="result-banner">
+      <div class="result-msg" id="result-msg"></div>
+      <button id="play-again-btn">Play Again</button>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">Moves</div>
+      <div id="move-list"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">New Game</div>
+      <div class="form-row">
+        <label>You play as</label>
+        <select id="color-select">
+          <option value="white">White</option>
+          <option value="black">Black</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <label>Opening (optional)</label>
+        <input id="opening-input" type="text" placeholder="e.g. Ruy Lopez">
+      </div>
+      <div class="form-row">
+        <label>FEN (optional)</label>
+        <input id="fen-input" type="text" placeholder="paste FEN string">
+      </div>
+      <button id="new-game-btn">Start New Game</button>
+    </div>
+
+  </div>
+</div>
+
+<script>
+// ── constants ─────────────────────────────────────────────────────────────────
+
+const UNICODE = {
+  // lowercase = white in our system
+  k:'♔', q:'♕', r:'♖', b:'♗', n:'♘', p:'♙',
+  // uppercase = black
+  K:'♚', Q:'♛', R:'♜', B:'♝', N:'♞', P:'♟',
+};
+
+const RESULT_LABELS = {
+  checkmate:         'Checkmate!',
+  stalemate:         'Stalemate — draw.',
+  draw_50_move:      'Draw by 50-move rule.',
+  draw_repetition:   'Draw by threefold repetition.',
+  draw_insufficient: 'Insufficient material — draw.',
+};
+
+// ── state ─────────────────────────────────────────────────────────────────────
+
+let G = null;         // current game state from server
+let selected = null;  // currently selected square
+let thinking = false;
+
+// ── rendering ─────────────────────────────────────────────────────────────────
+
+function renderAll() {
+  renderBoard();
+  renderSidebar();
+}
+
+function renderBoard() {
+  const boardEl   = document.getElementById('board');
+  const rankLabel = document.getElementById('rank-labels');
+  const fileLabel = document.getElementById('file-labels');
+  boardEl.innerHTML   = '';
+  rankLabel.innerHTML = '';
+  fileLabel.innerHTML = '';
+
+  const flipped = !G.human_white;
+  const lastFrom = G.last_move?.from;
+  const lastTo   = G.last_move?.to;
+
+  // Build destinations set for selected square
+  const legalDests = selected ? new Set(G.destinations[selected] || []) : new Set();
+
+  for (let row = 0; row < 8; row++) {
+    const rank = flipped ? row + 1 : 8 - row;  // 1-8
+    for (let col = 0; col < 8; col++) {
+      const fileIdx = flipped ? 7 - col : col;  // 0-7
+      const file    = String.fromCharCode('a'.charCodeAt(0) + fileIdx);
+      const sq      = file + rank;
+
+      const el = document.createElement('div');
+      el.className = 'sq ' + (((fileIdx + rank) % 2 === 0) ? 'dark' : 'light');
+      el.dataset.sq = sq;
+
+      if (sq === lastFrom || sq === lastTo) el.classList.add(sq === lastFrom ? 'last-from' : 'last-to');
+      if (sq === selected)                  el.classList.add('selected');
+
+      const piece = G.pieces[sq];
+      if (legalDests.has(sq)) {
+        el.classList.add(piece ? 'can-capture' : 'can-move');
+      }
+
+      if (piece) {
+        const span = document.createElement('span');
+        const isWhitePiece = piece === piece.toLowerCase();
+        span.className = 'piece ' + (isWhitePiece ? 'white' : 'black');
+        span.textContent = UNICODE[piece] || '?';
+        el.appendChild(span);
+      }
+
+      el.addEventListener('click', () => onSquareClick(sq));
+      boardEl.appendChild(el);
+    }
+  }
+
+  // Rank labels (left of board)
+  for (let row = 0; row < 8; row++) {
+    const rank = flipped ? row + 1 : 8 - row;
+    const sp = document.createElement('span');
+    sp.textContent = rank;
+    rankLabel.appendChild(sp);
+  }
+
+  // File labels (below board)
+  for (let col = 0; col < 8; col++) {
+    const fileIdx = flipped ? 7 - col : col;
+    const sp = document.createElement('span');
+    sp.textContent = String.fromCharCode('a'.charCodeAt(0) + fileIdx);
+    fileLabel.appendChild(sp);
+  }
+}
+
+function renderSidebar() {
+  const isOver    = G.status !== 'ongoing';
+  const myTurn    = !isOver && !thinking && G.white_to_move === G.human_white;
+
+  // Status
+  const statusEl = document.getElementById('status-text');
+  if (isOver) {
+    statusEl.textContent = '';
+  } else if (thinking) {
+    statusEl.textContent = '';
+  } else {
+    statusEl.textContent = myTurn
+      ? `Your turn (${G.human_white ? 'White' : 'Black'})`
+      : `Engine's turn (${G.human_white ? 'Black' : 'White'})`;
+  }
+
+  document.getElementById('opening-text').textContent = G.opening ? `Opening: ${G.opening}` : '';
+  document.getElementById('notice-text').textContent   = G.notice  || '';
+  document.getElementById('thinking-indicator').style.display = thinking ? 'block' : 'none';
+
+  // Result banner
+  const banner = document.getElementById('result-banner');
+  if (isOver) {
+    document.getElementById('result-msg').textContent = RESULT_LABELS[G.status] || G.status;
+    banner.style.display = 'block';
+  } else {
+    banner.style.display = 'none';
+  }
+
+  // Move list
+  const listEl = document.getElementById('move-list');
+  listEl.innerHTML = '';
+  const moves = G.moves || [];
+  for (let i = 0; i < moves.length; i += 2) {
+    const pair = document.createElement('div');
+    pair.className = 'move-pair';
+    pair.innerHTML =
+      `<span class="move-num">${Math.floor(i/2)+1}.</span>` +
+      `<span class="move-w">${moves[i]}</span>` +
+      (moves[i+1] ? `<span class="move-b">${moves[i+1]}</span>` : '');
+    listEl.appendChild(pair);
+  }
+  listEl.scrollTop = listEl.scrollHeight;
+
+  // Disable board interaction when not our turn or game over
+  document.getElementById('board').style.pointerEvents =
+    (myTurn && !isOver) ? 'auto' : 'none';
+}
+
+// ── click handling ────────────────────────────────────────────────────────────
+
+function isOurPiece(sq) {
+  const piece = G.pieces[sq];
+  if (!piece) return false;
+  const isWhite = piece === piece.toLowerCase();
+  return isWhite === G.human_white;
+}
+
+function onSquareClick(sq) {
+  if (!G || G.status !== 'ongoing' || thinking) return;
+  if (G.white_to_move !== G.human_white) return;
+
+  if (selected) {
+    const dests = G.destinations[selected] || [];
+    if (dests.includes(sq)) {
+      // Valid destination — make the move
+      doMove(selected, sq);
+      selected = null;
+    } else if (isOurPiece(sq)) {
+      // Switch selection to another of our pieces
+      selected = sq;
+      renderBoard();
+    } else {
+      // Clicked elsewhere — deselect
+      selected = null;
+      renderBoard();
+    }
+  } else if (isOurPiece(sq) && (G.destinations[sq] || []).length > 0) {
+    selected = sq;
+    renderBoard();
+  }
+}
+
+// ── API calls ─────────────────────────────────────────────────────────────────
+
+async function api(method, path, body) {
+  const opts = { method, headers: { 'Content-Type': 'application/json' } };
+  if (body !== undefined) opts.body = JSON.stringify(body);
+  const res = await fetch(path, opts);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || res.statusText);
+  }
+  return res.json();
+}
+
+async function doMove(from, to) {
+  try {
+    G = await api('POST', '/api/move', { from, to });
+    renderAll();
+
+    // If game is still ongoing and it's now the engine's turn, let the engine go
+    if (G.status === 'ongoing' && G.white_to_move !== G.human_white) {
+      await doEngineMove();
+    }
+  } catch (e) {
+    console.error('Move error:', e.message);
+  }
+}
+
+async function doEngineMove() {
+  thinking = true;
+  renderSidebar();
+
+  try {
+    G = await api('POST', '/api/engine_move');
+    selected = null;
+  } catch (e) {
+    console.error('Engine error:', e.message);
+  } finally {
+    thinking = false;
+    renderAll();
+  }
+}
+
+async function loadState() {
+  G = await api('GET', '/api/state');
+  renderAll();
+  // If it's the engine's turn right away (human plays black), kick it off
+  if (G.status === 'ongoing' && G.white_to_move !== G.human_white) {
+    await doEngineMove();
+  }
+}
+
+document.getElementById('new-game-btn').addEventListener('click', async () => {
+  const humanColor = document.getElementById('color-select').value;
+  const opening    = document.getElementById('opening-input').value.trim();
+  const fen        = document.getElementById('fen-input').value.trim();
+
+  selected = null;
+  G = await api('POST', '/api/new_game', { human_color: humanColor, opening, fen });
+  renderAll();
+
+  if (G.status === 'ongoing' && G.white_to_move !== G.human_white) {
+    await doEngineMove();
+  }
+});
+
+document.getElementById('play-again-btn').addEventListener('click', () => {
+  document.getElementById('new-game-btn').click();
+});
+
+loadState();
+</script>
+</body>
+</html>
