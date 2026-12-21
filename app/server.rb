@@ -107,18 +107,22 @@ get '/api/state' do
   json state_json($state)
 end
 
-# Human makes a move: POST { from: "e2", to: "e4" }
+# Human makes a move: POST { move: "e4" }
 post '/api/move' do
-  data = JSON.parse(request.body.read)
-  from, to = data['from'], data['to']
+  data     = JSON.parse(request.body.read)
+  move_str = data['move'].to_s.strip
   board    = $state[:board]
 
-  move_str = resolve_move(from, to, board)
-  halt 422, json(error: 'Illegal move') unless move_str
-
   begin
+    move = Moves::Move.from_algebraic(
+      algebraic:         move_str,
+      piece_locations:   board.piece_locations,
+      white_to_move:     board.white_to_move,
+      legal_castles:     board.legal_castles,
+      en_passant_square: board.en_passant_square
+    )
     board.make_move(algebraic: move_str)
-    $state[:last_move] = { from: from, to: to }
+    $state[:last_move] = { from: move.from_loc, to: move.to_loc }
     $state[:notice]    = nil
 
     if $state[:in_book] && !BOOK.in_book?(board.moves, opening_filter: $state[:opening_name])

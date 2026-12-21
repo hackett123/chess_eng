@@ -14,18 +14,98 @@ module Evaluator
   CASTLING_TO  = { 'O-O' => { true => 'g1', false => 'g8' },
                    'O-O-O' => { true => 'c1', false => 'c8' } }.freeze
 
+  # Piece-square tables from white's perspective.
+  # Index layout: 0=a1, 7=h1, 8=a2, ..., 63=h8 (rank-major, a-file first).
+  # Black pieces use the table mirrored vertically: flip_idx = (7 - idx/8)*8 + idx%8
+  PAWN_PST = [
+     0,   0,   0,   0,   0,   0,   0,   0,  # rank 1 (impossible)
+     5,  10,  10, -20, -20,  10,  10,   5,  # rank 2 (starting rank)
+     5,  -5, -10,   0,   0, -10,  -5,   5,  # rank 3
+     0,   0,   0,  20,  20,   0,   0,   0,  # rank 4
+     5,   5,  10,  25,  25,  10,   5,   5,  # rank 5
+    10,  10,  20,  30,  30,  20,  10,  10,  # rank 6
+    50,  50,  50,  50,  50,  50,  50,  50,  # rank 7 (near promotion)
+     0,   0,   0,   0,   0,   0,   0,   0,  # rank 8 (promotion handled elsewhere)
+  ].freeze
+
+  KNIGHT_PST = [
+    -50, -40, -30, -30, -30, -30, -40, -50,
+    -40, -20,   0,   5,   5,   0, -20, -40,
+    -30,   5,  10,  15,  15,  10,   5, -30,
+    -30,   0,  15,  20,  20,  15,   0, -30,
+    -30,   5,  15,  20,  20,  15,   5, -30,
+    -30,   0,  10,  15,  15,  10,   0, -30,
+    -40, -20,   0,   0,   0,   0, -20, -40,
+    -50, -40, -30, -30, -30, -30, -40, -50,
+  ].freeze
+
+  BISHOP_PST = [
+    -20, -10, -10, -10, -10, -10, -10, -20,
+    -10,   5,   0,   0,   0,   0,   5, -10,
+    -10,  10,  10,  10,  10,  10,  10, -10,
+    -10,   0,  10,  10,  10,  10,   0, -10,
+    -10,   5,   5,  10,  10,   5,   5, -10,
+    -10,   0,   5,  10,  10,   5,   0, -10,
+    -10,   0,   0,   0,   0,   0,   0, -10,
+    -20, -10, -10, -10, -10, -10, -10, -20,
+  ].freeze
+
+  ROOK_PST = [
+     0,   0,   0,   5,   5,   0,   0,   0,
+    -5,   0,   0,   0,   0,   0,   0,  -5,
+    -5,   0,   0,   0,   0,   0,   0,  -5,
+    -5,   0,   0,   0,   0,   0,   0,  -5,
+    -5,   0,   0,   0,   0,   0,   0,  -5,
+    -5,   0,   0,   0,   0,   0,   0,  -5,
+     5,  10,  10,  10,  10,  10,  10,   5,
+     0,   0,   0,   0,   0,   0,   0,   0,
+  ].freeze
+
+  QUEEN_PST = [
+    -20, -10, -10,  -5,  -5, -10, -10, -20,
+    -10,   0,   5,   0,   0,   0,   0, -10,
+    -10,   5,   5,   5,   5,   5,   0, -10,
+      0,   0,   5,   5,   5,   5,   0,  -5,
+     -5,   0,   5,   5,   5,   5,   0,  -5,
+    -10,   0,   5,   5,   5,   5,   0, -10,
+    -10,   0,   0,   0,   0,   0,   0, -10,
+    -20, -10, -10,  -5,  -5, -10, -10, -20,
+  ].freeze
+
+  KING_PST = [
+     20,  30,  10,   0,   0,  10,  30,  20,  # rank 1: castled corners get bonus
+     20,  20,   0,   0,   0,   0,  20,  20,
+    -10, -20, -20, -20, -20, -20, -20, -10,
+    -20, -30, -30, -40, -40, -30, -30, -20,
+    -30, -40, -40, -50, -50, -40, -40, -30,
+    -30, -40, -40, -50, -50, -40, -40, -30,
+    -30, -40, -40, -50, -50, -40, -40, -30,
+    -30, -40, -40, -50, -50, -40, -40, -30,
+  ].freeze
+
+  PST = { p: PAWN_PST, n: KNIGHT_PST, b: BISHOP_PST,
+          r: ROOK_PST,  q: QUEEN_PST,  k: KING_PST }.freeze
+
   def evaluate(piece_locations:)
     score = 0
     piece_locations.each do |piece_type, squares|
       value = PIECE_VALUES[piece_type.downcase]
       next if value.nil? || squares.empty?
-      score += piece_type == piece_type.downcase ? value * squares.size : -(value * squares.size)
+      white = piece_type == piece_type.downcase
+      pst   = PST[piece_type.downcase]
+      squares.each do |sq|
+        idx      = Converters.to_index(algebraic: sq)
+        pst_idx  = white ? idx : (7 - idx / 8) * 8 + idx % 8
+        sq_score = value + pst[pst_idx]
+        score   += white ? sq_score : -sq_score
+      end
     end
     score
   end
 
-  # Returns the best move string (algebraic) for the side to move, searching 3 plies deep.
-  def best_move(piece_locations:, white_to_move:, en_passant_square: nil, legal_castles: '')
+  # Returns the best move string (algebraic) for the side to move.
+  # fixed_depth overrides the dynamic search_depth when supplied.
+  def best_move(piece_locations:, white_to_move:, en_passant_square: nil, legal_castles: '', fixed_depth: nil)
     all_legal = white_to_move ?
       Moves::MoveGenerator.generate_white_legal_moves(piece_locations:, en_passant_square:, legal_castles:) :
       Moves::MoveGenerator.generate_black_legal_moves(piece_locations:, en_passant_square:, legal_castles:)
@@ -35,7 +115,7 @@ module Evaluator
 
     heat       = Heuristics.heatmap(piece_locations:)
     candidates = Heuristics.rank_candidates(candidates:, piece_locations:, white_to_move:, heat:)
-    depth      = search_depth(piece_locations)
+    depth      = fixed_depth.nil? ? search_depth(piece_locations) : fixed_depth
     best_score    = white_to_move ? -Float::INFINITY : Float::INFINITY
     best_move_str = nil
     alpha         = -Float::INFINITY

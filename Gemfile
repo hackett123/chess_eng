@@ -4,6 +4,7 @@ source "https://rubygems.org"
 
 # gem "rails"
 gem 'rspec'
+gem 'rack-test'
 gem 'ruby-lsp'
 gem 'sinatra'
 gem 'sinatra-contrib'
